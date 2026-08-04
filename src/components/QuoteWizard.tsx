@@ -1,13 +1,14 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import AddressAutocomplete from "./AddressAutocomplete";
-import { Suburb } from "@/lib/suburbs";
+import { useRouter } from "next/navigation";
+import SingleAddressField, { ParsedAddress } from "./SingleAddressField";
 import { estimateInventory, PROPERTY_LABELS, PropertyDetails } from "@/lib/inventory";
 import { estimateJob } from "@/lib/pricing";
+import { findSuburb } from "@/lib/suburbs";
+import { createOrSignInAccount, getPendingLead, saveBooking } from "@/lib/session";
 
-const TOTAL_STEPS = 5;
-
+const TOTAL_STEPS = 4;
 const PROPERTY_TYPES: PropertyDetails["propertyType"][] = ["studio", "1br", "2br", "3br", "4br+"];
 
 function ProgressBar({ step }: { step: number }) {
@@ -27,56 +28,74 @@ function ProgressBar({ step }: { step: number }) {
 }
 
 export default function QuoteWizard() {
+  const router = useRouter();
   const [step, setStep] = useState(1);
 
-  // Step 1 — addresses
-  const [pickupStreet, setPickupStreet] = useState("");
-  const [pickupSuburb, setPickupSuburb] = useState<Suburb | null>(null);
-  const [destStreet, setDestStreet] = useState("");
-  const [destSuburb, setDestSuburb] = useState<Suburb | null>(null);
+  const [pickup, setPickup] = useState<ParsedAddress | null>(null);
+  const [destination, setDestination] = useState<ParsedAddress | null>(null);
 
-  // Step 2 — property details
   const [propertyType, setPropertyType] = useState<PropertyDetails["propertyType"]>("2br");
   const [bathrooms, setBathrooms] = useState(1);
 
-  // Step 3 — inventory (starts from the rules-based estimate, user can remove items)
   const [inventory, setInventory] = useState<string[]>([]);
 
   const distanceKm = useMemo(() => {
-    if (!pickupSuburb || !destSuburb) return 0;
-    const diff = Math.abs(pickupSuburb.distanceFromCbdKm - destSuburb.distanceFromCbdKm);
-    return Math.max(2, Math.round((diff + 2) * 10) / 10); // never show an unrealistic 0km move
-  }, [pickupSuburb, destSuburb]);
+    if (!pickup || !destination) return 0;
+    const a = findSuburb(pickup.suburb, pickup.postcode);
+    const b = findSuburb(destination.suburb, destination.postcode);
+    if (!a || !b) return 8; // fallback for suburbs outside the demo dataset
+    return Math.max(2, Math.round((Math.abs(a.distanceFromCbdKm - b.distanceFromCbdKm) + 2) * 10) / 10);
+  }, [pickup, destination]);
 
   const estimate = useMemo(
     () => estimateJob({ propertyType, bathrooms }, distanceKm),
     [propertyType, bathrooms, distanceKm]
   );
 
-  const step1Valid = pickupStreet.trim().length > 0 && !!pickupSuburb && destStreet.trim().length > 0 && !!destSuburb;
+  const step1Valid = !!pickup && !!destination;
 
   function goToStep3() {
     setInventory(estimateInventory({ propertyType, bathrooms }));
     setStep(3);
   }
 
+  function handleBookMove() {
+    const lead = getPendingLead();
+    const contact = {
+      name: lead?.name ?? "",
+      email: lead?.email ?? "",
+      phone: lead?.mobile ?? "",
+    };
+    createOrSignInAccount(contact);
+    saveBooking({
+      contact,
+      jobType: lead?.jobType ?? "Residential Move",
+      pickupAddress: pickup?.fullAddress ?? "",
+      destinationAddress: destination?.fullAddress ?? "",
+      durationHours: estimate.durationHours,
+      priceFrom: estimate.priceFrom,
+      status: "Quote Generated",
+    });
+    router.push("/dashboard");
+  }
+
   return (
     <div className="mx-auto max-w-2xl px-6 py-16">
-      <ProgressBar step={step} />
+      <ProgressBar step={Math.min(step, TOTAL_STEPS)} />
 
       {step === 1 && (
         <div className="mt-8">
           <h1 className="text-4xl font-bold text-slate-900">Where are you moving?</h1>
-          <p className="mt-2 text-slate-500">Enter your pickup and destination addresses.</p>
+          <p className="mt-2 text-slate-500">
+            Enter your pickup and destination — start typing and select a suggested address.
+          </p>
 
           <div className="mt-8 space-y-6">
-            <AddressAutocomplete
+            <SingleAddressField
               label="Pickup Address"
-              placeholder="e.g. 123 Collins St"
-              streetValue={pickupStreet}
-              onStreetChange={setPickupStreet}
-              suburbValue={pickupSuburb ? `${pickupSuburb.suburb} VIC ${pickupSuburb.postcode}` : ""}
-              onSuburbSelect={setPickupSuburb}
+              placeholder="e.g. 123 Collins St, Melbourne"
+              value={pickup}
+              onChange={setPickup}
             />
 
             <div className="flex justify-center">
@@ -85,13 +104,11 @@ export default function QuoteWizard() {
               </span>
             </div>
 
-            <AddressAutocomplete
+            <SingleAddressField
               label="Destination Address"
-              placeholder="e.g. 456 Chapel St"
-              streetValue={destStreet}
-              onStreetChange={setDestStreet}
-              suburbValue={destSuburb ? `${destSuburb.suburb} VIC ${destSuburb.postcode}` : ""}
-              onSuburbSelect={setDestSuburb}
+              placeholder="e.g. 456 Chapel St, South Yarra"
+              value={destination}
+              onChange={setDestination}
             />
           </div>
 
@@ -224,12 +241,10 @@ export default function QuoteWizard() {
           <p className="mt-2 text-slate-500">Here&apos;s what we&apos;ve calculated for your move.</p>
 
           <div className="mt-6 rounded-2xl bg-navy-900 p-8 text-center text-white">
-            <p className="flex items-center justify-center gap-2 text-navy-100">
-              <span aria-hidden>$</span> Estimated Price
-            </p>
-            <p className="mt-2 text-5xl font-bold">${estimate.priceFrom}+</p>
+            <p className="text-navy-100">Estimated Price</p>
+            <p className="mt-2 text-5xl font-bold">{estimate.priceFrom}+</p>
             <p className="mt-3 text-sm text-navy-100">
-              +${estimate.overagePer15Min} per additional 15 min beyond the estimated duration
+              +{estimate.overagePer15Min} per additional 15 min beyond the estimated duration
             </p>
           </div>
 
@@ -265,23 +280,12 @@ export default function QuoteWizard() {
               Back
             </button>
             <button
-              onClick={() => setStep(5)}
+              onClick={handleBookMove}
               className="flex-1 rounded-lg bg-navy-900 py-4 font-semibold text-white transition hover:bg-navy-800"
             >
-              Book this move
+              Book This Move
             </button>
           </div>
-        </div>
-      )}
-
-      {step === 5 && (
-        <div className="mt-8 rounded-2xl border border-slate-200 p-8 text-center">
-          <p className="text-3xl">✅</p>
-          <h1 className="mt-3 text-2xl font-bold text-slate-900">Thanks — we&apos;ve got it.</h1>
-          <p className="mt-2 text-slate-500">
-            This is where account creation / booking confirmation goes next. For now, this
-            confirms the full quote flow works end to end.
-          </p>
         </div>
       )}
     </div>

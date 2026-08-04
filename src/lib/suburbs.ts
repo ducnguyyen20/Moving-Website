@@ -72,6 +72,12 @@ export function searchSuburbs(query: string): Suburb[] {
 
 // A "valid" address for this demo = free-text street details + a suburb chosen from the list
 // (i.e. matched against MELBOURNE_SUBURBS). This is what AddressAutocomplete enforces.
+export function findSuburb(suburbName: string, postcode: string): Suburb | undefined {
+  return MELBOURNE_SUBURBS.find(
+    (s) => s.suburb.toLowerCase() === suburbName.toLowerCase() && s.postcode === postcode
+  );
+}
+
 export function isKnownSuburb(suburbText: string): boolean {
   const q = suburbText.trim().toLowerCase();
   return MELBOURNE_SUBURBS.some((s) => `${s.suburb} vic ${s.postcode}`.toLowerCase() === q);
